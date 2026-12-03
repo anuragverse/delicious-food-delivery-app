@@ -1,22 +1,16 @@
-// Import the functions you need from the SDKs you need
 import { initializeApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
 
-// Your web app's Firebase configuration
 const firebaseConfig = {
-  apiKey:import.meta.env.VITE_FIREBASE_APIKEY,
-  authDomain: "Delicious-food-delivery.firebaseapp.com",
-  projectId: "Delicious-food-delivery",
-  storageBucket: "Delicious-food-delivery.firebasestorage.app",
-  messagingSenderId: "693314883513",
-  appId: "1:693314883513:web:4840c943ecf3fb61a33068"
+  apiKey: import.meta.env.VITE_FIREBASE_APIKEY,
+  authDomain: "delicious-24daa.firebaseapp.com",
+  projectId: "delicious-24daa",
+  storageBucket: "delicious-24daa.firebasestorage.app",
+  messagingSenderId: "481722292325",
+  appId: "1:481722292325:web:b646ae338c07f0f9860e8c",
+  measurementId: "G-42YLXPPTSR"
 };
 
-// Initialize Firebase only when a key is configured. Without one, `getAuth` throws at
-// import time and the whole app renders as a blank page; instead Google sign-in is
-// simply reported as unavailable and email/password login keeps working.
 let app = null
 let auth = null
 
