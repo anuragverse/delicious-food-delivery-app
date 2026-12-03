@@ -160,6 +160,34 @@ function DeliveryBoy() {
     }
   }
 
+  const reportNotResponding = async () => {
+    if (!window.confirm("Close this order as undelivered because the customer is not responding? This cannot be undone.")) return
+
+    setLoading(true)
+
+    try {
+      await axios.post(
+        `${serverUrl}/api/order/customer-not-responding`,
+        {
+          orderId: currentOrder._id,
+          shopId: currentOrder.shopOrder.shop._id
+        },
+        { withCredentials: true }
+      )
+
+      setShowOtpBox(false)
+      setOtp("")
+      notify.success("Order closed as undelivered")
+
+      await getCurrentOrder()
+      await getAssignments()
+    } catch (error) {
+      notify.error(errMsg(error, "Could not close the order. Please try again."))
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleTodayDeliveries = async () => {
     try {
       const result = await axios.get(`${serverUrl}/api/order/get-today-deliveries`, {
@@ -176,6 +204,36 @@ function DeliveryBoy() {
     getCurrentOrder()
     handleTodayDeliveries()
   }, [userData])
+
+  useEffect(() => {
+    if (!socket || userData?.role !== "deliveryBoy") return
+
+    const handleNewAssignment = (assignment) => {
+      setAvailableAssignments(prev => [
+        assignment,
+        ...prev.filter(item => item.assignmentId !== assignment.assignmentId)
+      ])
+    }
+
+    const handleRemoved = ({ assignmentId }) => {
+      setAvailableAssignments(prev => prev.filter(item => item.assignmentId !== assignmentId))
+    }
+
+    const handleConnect = () => {
+      getAssignments()
+      getCurrentOrder()
+    }
+
+    socket.on("new-delivery-assignment", handleNewAssignment)
+    socket.on("assignment-removed", handleRemoved)
+    socket.on("connect", handleConnect)
+
+    return () => {
+      socket.off("new-delivery-assignment", handleNewAssignment)
+      socket.off("assignment-removed", handleRemoved)
+      socket.off("connect", handleConnect)
+    }
+  }, [socket, userData?.role])
 
   return (
     <div className='w-screen min-h-screen flex flex-col gap-6 items-center bg-[#fff9f6] overflow-y-auto'>
@@ -239,7 +297,7 @@ function DeliveryBoy() {
                 availableAssignments.map((a, index) => (
                   <div
                     className='border border-[#ffe5de] rounded-2xl p-4 flex flex-col sm:flex-row justify-between sm:items-center gap-4 bg-[#fffaf8] hover:shadow-sm transition'
-                    key={index}
+                    key={a.assignmentId || index}
                   >
                     <div className='space-y-1'>
                       <p className='text-base font-semibold text-gray-800'>{a?.shopName}</p>
@@ -286,6 +344,14 @@ function DeliveryBoy() {
               <p className='text-sm text-gray-500 mt-2'>
                 {currentOrder?.shopOrder?.items?.length || 0} items | ₹{currentOrder?.shopOrder?.totalAmount || 0}
               </p>
+              {currentOrder?.customer?.mobile && (
+                <p className='text-sm text-gray-700 mt-2'>
+                  Customer: {currentOrder.customer.fullName} ·{" "}
+                  <a href={`tel:${currentOrder.customer.mobile}`} className='text-[#ff4d2d] font-semibold underline'>
+                    {currentOrder.customer.mobile}
+                  </a>
+                </p>
+              )}
             </div>
 
             <DeliveryBoyTracking
@@ -344,6 +410,14 @@ function DeliveryBoy() {
                 </button>
               </div>
             )}
+
+            <button
+              className='mt-3 w-full border border-red-300 text-red-600 font-semibold py-3 px-4 rounded-2xl hover:bg-red-50 disabled:opacity-50'
+              onClick={reportNotResponding}
+              disabled={loading}
+            >
+              Customer Not Responding
+            </button>
           </div>
         )}
       </div>

@@ -37,6 +37,7 @@ function CheckOut() {
   const [loading, setLoading] = useState(false)
   const [suggestions, setSuggestions] = useState([])
   const [showSuggestions, setShowSuggestions] = useState(false)
+  const [pinUnconfirmed, setPinUnconfirmed] = useState(false)
 
   const navigate = useNavigate()
   const dispatch = useDispatch()
@@ -48,6 +49,7 @@ function CheckOut() {
   const onDragEnd = (e) => {
     const { lat, lng } = e.target._latlng
     dispatch(setLocation({ lat, lon: lng }))
+    setPinUnconfirmed(false)
     getAddressByLatLng(lat, lng)
   }
 
@@ -62,6 +64,7 @@ function CheckOut() {
       }
 
       dispatch(setLocation({ lat: latitude, lon: longitude }))
+      setPinUnconfirmed(false)
       getAddressByLatLng(latitude, longitude)
     } catch (error) {
       console.log("Current location error:", error)
@@ -101,6 +104,7 @@ function CheckOut() {
       dispatch(setLocation({ lat, lon }))
       dispatch(setAddress(formatted || addressInput))
       setAddressInput(formatted || addressInput)
+      setPinUnconfirmed(false)
       setSuggestions([])
       setShowSuggestions(false)
     } catch (error) {
@@ -133,6 +137,7 @@ function CheckOut() {
     const formattedAddress = place.properties.formatted
 
     setAddressInput(formattedAddress)
+    setPinUnconfirmed(false)
     dispatch(setLocation({ lat, lon }))
     dispatch(setAddress(formattedAddress))
     setSuggestions([])
@@ -149,6 +154,11 @@ function CheckOut() {
 
     if (!location?.lat || !location?.lon) {
       notify.error("Search for your address or drag the pin on the map so we know where to deliver")
+      return
+    }
+
+    if (pinUnconfirmed) {
+      notify.error("You changed the address. Find it on the map, or confirm that the pin is correct.")
       return
     }
 
@@ -262,6 +272,7 @@ function CheckOut() {
 
   useEffect(() => {
     setAddressInput(address || "")
+    setPinUnconfirmed(false)
   }, [address])
 
   return (
@@ -299,6 +310,7 @@ function CheckOut() {
                 onChange={(e) => {
                   const value = e.target.value
                   setAddressInput(value)
+                  setPinUnconfirmed(true)
                   fetchAddressSuggestions(value)
                 }}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); getLatLngByAddress() } }}
@@ -341,6 +353,28 @@ function CheckOut() {
               </div>
             )}
           </div>
+
+          {pinUnconfirmed && location?.lat && location?.lon && addressInput.trim() && (
+            <div role="status" className='flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900'>
+              <p>The address changed. Is the map pin still in the right place?</p>
+              <div className='flex gap-2 shrink-0'>
+                <button
+                  type="button"
+                  className='rounded-lg bg-[#ff4d2d] px-3 py-1.5 font-medium text-white hover:bg-[#e64526]'
+                  onClick={getLatLngByAddress}
+                >
+                  Find on map
+                </button>
+                <button
+                  type="button"
+                  className='rounded-lg border border-amber-400 bg-white px-3 py-1.5 font-medium hover:bg-amber-100'
+                  onClick={() => setPinUnconfirmed(false)}
+                >
+                  Pin is correct
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className='rounded-2xl border border-[#ffe5de] overflow-hidden shadow-sm hover:shadow-md transition'>
             <div className='h-72 w-full flex items-center justify-center'>

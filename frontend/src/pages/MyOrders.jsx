@@ -4,13 +4,10 @@ import { IoIosArrowRoundBack } from "react-icons/io";
 import { useNavigate } from 'react-router-dom';
 import UserOrderCard from '../components/UserOrderCard';
 import OwnerOrderCard from '../components/OwnerOrderCard';
-import {
-  resetUnreadOrderCount,
-  updateRealtimeOrderStatus
-} from '../redux/userSlice';
+import { resetUnreadOrderCount } from '../redux/userSlice';
 
 function MyOrders() {
-  const { userData, myOrders, socket } = useSelector(state => state.user)
+  const { userData, myOrders } = useSelector(state => state.user)
   const navigate = useNavigate()
   const dispatch = useDispatch()
 
@@ -19,22 +16,6 @@ function MyOrders() {
       dispatch(resetUnreadOrderCount())
     }
   }, [dispatch, userData?.role])
-
-  useEffect(() => {
-    if (!socket || !userData?._id) return
-
-    const handleUpdateStatus = ({ orderId, shopId, status, userId }) => {
-      if (String(userId) === String(userData._id)) {
-        dispatch(updateRealtimeOrderStatus({ orderId, shopId, status }))
-      }
-    }
-
-    socket.on("update-status", handleUpdateStatus)
-
-    return () => {
-      socket.off("update-status", handleUpdateStatus)
-    }
-  }, [socket, userData?._id, dispatch])
 
   return (
     <div className='w-full min-h-screen bg-[#fff9f6] flex justify-center px-4 py-6'>
@@ -94,4 +75,4 @@ function MyOrders() {
   )
 }
 
-export default MyOrders
+export default MyOrders

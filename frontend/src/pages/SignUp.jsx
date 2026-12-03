@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { FaRegEye } from "react-icons/fa";
 import { FaRegEyeSlash } from "react-icons/fa";
 import { FcGoogle } from "react-icons/fc";
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import axios from "axios"
 import { apiBase as serverUrl } from '../api';
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
@@ -17,7 +17,9 @@ function SignUp() {
     const bgColor = "#fff9f6";
     const borderColor = "#ddd";
     const [showPassword, setShowPassword] = useState(false)
-    const [role, setRole] = useState("user")
+    const [searchParams] = useSearchParams()
+    const requestedRole = searchParams.get("role")
+    const [role, setRole] = useState(["owner", "deliveryBoy"].includes(requestedRole) ? requestedRole : "user")
     const navigate=useNavigate()
     const [fullName,setFullName]=useState("")
     const [email,setEmail]=useState("")
@@ -84,7 +86,7 @@ function SignUp() {
             <div className={`bg-white rounded-xl shadow-lg w-full max-w-md p-8 border-[1px] `} style={{
                 border: `1px solid ${borderColor}`
             }}>
-                <h1 className={`text-3xl font-bold mb-2 `} style={{ color: primaryColor }}>Delicious</h1>
+                <h1 className={`text-3xl font-bold mb-2 `} style={{ color: primaryColor }}><Link to="/">Delicious</Link></h1>
                 <p className='text-gray-600 mb-8'> Create your account to get started with delicious food deliveries
                 </p>
 

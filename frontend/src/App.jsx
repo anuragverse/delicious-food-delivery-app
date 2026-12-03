@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
+import Landing from './pages/Landing'
 import SignUp from './pages/SignUp'
 import SignIn from './pages/SignIn'
 import ForgotPassword from './pages/ForgotPassword'
@@ -25,11 +26,13 @@ import Shop from './pages/Shop'
 import { io } from 'socket.io-client'
 import Toaster from './components/Toaster'
 import { apiBase, getToken } from './api'
+import { notify } from './toast'
 import {
   addMyOrder,
   incrementUnreadOrderCount,
-  addDeliveryAssignment,
-  setSocket
+  setAssignedDeliveryBoy,
+  setSocket,
+  updateRealtimeOrderStatus
 } from './redux/userSlice'
 
 const serverUrl = apiBase;
@@ -86,40 +89,37 @@ function App() {
     }
   }, [socket, userData, dispatch])
 
-  // delivery boy realtime assignment
   useEffect(() => {
-    if (!socket || !userData?._id || userData.role !== "deliveryBoy") return
+    if (!socket || !userData?._id) return
 
-    console.log("DELIVERY LISTENER ATTACHED:", socket.id)
+    const handleStatus = ({ orderId, shopId, status, cancelledBy, cancelledAt, shopName }) => {
+      dispatch(updateRealtimeOrderStatus({ orderId, shopId, status, cancelledBy, cancelledAt }))
 
-    const handleNewDeliveryAssignment = (data) => {
-      console.log("DELIVERY RECEIVED:", data)
+      if (status !== "cancelled") return
 
-      dispatch(addDeliveryAssignment({
-        _id: data.orderId,
-        customer: data.customer,
-        deliveryAddress: data.deliveryAddress,
-        paymentMethod: "cod",
-        shopOrders: [
-          {
-            shop: data.shopOrder.shop,
-            owner: data.shopOrder.owner,
-            items: data.shopOrder.items,
-            totalAmount: data.shopOrder.totalAmount,
-            status: data.shopOrder.status,
-            assignedDeliveryBoy: userData
-          }
-        ]
-      }))
+      if (userData.role === "user" && cancelledBy === "owner") {
+        notify.info(`${shopName} cancelled your order`)
+      } else if (userData.role === "user" && cancelledBy === "deliveryBoy") {
+        notify.info(`Your order from ${shopName} was closed: the delivery partner could not reach you`)
+      } else if (userData.role === "owner" && cancelledBy === "customer") {
+        notify.info("A customer cancelled an order")
+      } else if (userData.role === "owner" && cancelledBy === "deliveryBoy") {
+        notify.info("An order was not delivered: the customer did not respond")
+      }
     }
 
-    socket.off("new-delivery-assignment", handleNewDeliveryAssignment)
-    socket.on("new-delivery-assignment", handleNewDeliveryAssignment)
+    const handleAssigned = ({ orderId, shopId, assignedDeliveryBoy }) => {
+      dispatch(setAssignedDeliveryBoy({ orderId, shopId, assignedDeliveryBoy }))
+    }
+
+    socket.on("update-status", handleStatus)
+    socket.on("delivery-boy-assigned", handleAssigned)
 
     return () => {
-      socket.off("new-delivery-assignment", handleNewDeliveryAssignment)
+      socket.off("update-status", handleStatus)
+      socket.off("delivery-boy-assigned", handleAssigned)
     }
-  }, [socket, userData, dispatch])
+  }, [socket, userData?._id, userData?.role, dispatch])
 
   // Wait until we know whether the visitor is signed in (prevents redirecting a
   // refresh on /my-orders to the sign-in / home page)
@@ -142,7 +142,7 @@ function App() {
           <Route path='/signup' element={!userData ? <SignUp /> : <Navigate to={"/"} />} />
           <Route path='/signin' element={!userData ? <SignIn /> : <Navigate to={"/"} />} />
           <Route path='/forgot-password' element={!userData ? <ForgotPassword /> : <Navigate to={"/signin"} />} />
-          <Route path='/' element={userData ? <Home /> : <Navigate to={"/signin"} />} />
+          <Route path='/' element={userData ? <Home /> : <Landing />} />
           <Route path='/create-edit-shop' element={userData ? <CreateEditShop /> : <Navigate to={"/signin"} />} />
           <Route path='/add-item' element={userData ? <AddItem /> : <Navigate to={"/signin"} />} />
           <Route path='/edit-item/:itemId' element={userData ? <EditItem /> : <Navigate to={"/signin"} />} />

@@ -116,15 +116,6 @@ const userSlice = createSlice({
       }
     },
 
-   addDeliveryAssignment: (state, action) => {
-  const incoming = action.payload
-  const exists = state.myOrders.find(order => order._id == incoming._id)
-
-  if (!exists) {
-    state.myOrders = [incoming, ...state.myOrders]
-  }
-},
-
     updateOrderStatus: (state, action) => {
       const { orderId, shopId, status, assignedDeliveryBoy, assignment } = action.payload
       const order = state.myOrders.find(o => o._id == orderId)
@@ -144,14 +135,29 @@ const userSlice = createSlice({
     },
 
     updateRealtimeOrderStatus: (state, action) => {
-      const { orderId, shopId, status } = action.payload
+      const { orderId, shopId, status, cancelledBy, cancelledAt } = action.payload
       const order = state.myOrders.find(o => o._id == orderId)
 
       if (order && order.shopOrders) {
         const shopOrder = order.shopOrders.find(so => so.shop?._id == shopId || so.shop == shopId)
         if (shopOrder) {
           shopOrder.status = status
+
+          if (status === "cancelled") {
+            shopOrder.cancelledBy = cancelledBy
+            shopOrder.cancelledAt = cancelledAt
+          }
         }
+      }
+    },
+
+    setAssignedDeliveryBoy: (state, action) => {
+      const { orderId, shopId, assignedDeliveryBoy } = action.payload
+      const order = state.myOrders.find(o => o._id == orderId)
+      const shopOrder = order?.shopOrders?.find(so => so.shop?._id == shopId || so.shop == shopId)
+
+      if (shopOrder) {
+        shopOrder.assignedDeliveryBoy = assignedDeliveryBoy
       }
     },
 
@@ -190,7 +196,7 @@ export const {
   updateRealtimeOrderStatus,
   incrementUnreadOrderCount,
   resetUnreadOrderCount,
-  addDeliveryAssignment
+  setAssignedDeliveryBoy
 } = userSlice.actions
 
 export default userSlice.reducer

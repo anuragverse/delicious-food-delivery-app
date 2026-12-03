@@ -1,10 +1,40 @@
-import React from 'react'
+import React, { useState } from 'react'
+import { useDispatch, useSelector } from 'react-redux'
 import { useNavigate } from 'react-router-dom'
+import { cancelLabel, cancelShopOrder, refundDue } from '../orderCancel'
+import { updateRealtimeOrderStatus } from '../redux/userSlice'
+import { notify, errMsg } from '../toast'
 
 function UserOrderCard({ data }) {
   const navigate = useNavigate()
+  const dispatch = useDispatch()
+  const role = useSelector(state => state.user.userData?.role)
+  const [cancellingShop, setCancellingShop] = useState(null)
 
   if (!data) return null
+
+  const shopOrders = data.shopOrders || []
+  const overallStatus = shopOrders.find(so => so.status !== "cancelled")?.status
+    || (shopOrders.length ? "cancelled" : "pending")
+  const refund = refundDue(data)
+
+  const handleCancel = async (shopOrder) => {
+    const shopId = shopOrder.shop?._id || shopOrder.shop
+
+    if (!window.confirm(`Cancel your order from ${shopOrder.shop?.name || "this shop"}? This cannot be undone.`)) return
+
+    setCancellingShop(shopId)
+
+    try {
+      const result = await cancelShopOrder(data._id, shopId)
+      dispatch(updateRealtimeOrderStatus({ ...result.data, orderId: data._id, shopId }))
+      notify.success("Order cancelled")
+    } catch (error) {
+      notify.error(errMsg(error, "Could not cancel the order"))
+    } finally {
+      setCancellingShop(null)
+    }
+  }
 
   const getStatusColor = (status) => {
     const s = status?.toLowerCase()
@@ -42,8 +72,8 @@ function UserOrderCard({ data }) {
             </span>
           </p>
 
-          <div className={`inline-block px-3 py-1 rounded-full text-sm font-semibold capitalize ${getStatusColor(data?.shopOrders?.[0]?.status || "pending")}`}>
-            {data?.shopOrders?.[0]?.status || "pending"}
+          <div className={`inline-block px-3 py-1 rounded-full text-sm font-semibold capitalize ${getStatusColor(overallStatus)}`}>
+            {overallStatus}
           </div>
         </div>
       </div>
@@ -93,14 +123,40 @@ function UserOrderCard({ data }) {
             <hr className='my-4 border-gray-200' />
 
             {/* Subtotal */}
-            <div className='flex justify-between items-center'>
+            <div className='flex flex-wrap justify-between items-center gap-3'>
               <p className='text-lg font-semibold text-gray-800'>
                 Subtotal: ₹{shopOrder?.totalAmount || 0}
               </p>
+
+              {shopOrders.length > 1 && (
+                <span className={`px-3 py-1 rounded-full text-sm font-semibold capitalize ${getStatusColor(shopOrder.status)}`}>
+                  {shopOrder.status}
+                </span>
+              )}
+
+              {role === "user" && shopOrder.status === "pending" && (
+                <button
+                  onClick={() => handleCancel(shopOrder)}
+                  disabled={cancellingShop !== null}
+                  className='border border-red-300 text-red-600 hover:bg-red-50 px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50'
+                >
+                  {cancellingShop === (shopOrder.shop?._id || shopOrder.shop) ? "Cancelling..." : "Cancel Order"}
+                </button>
+              )}
             </div>
+
+            {shopOrder.status === "cancelled" && (
+              <p className='mt-3 text-sm font-medium text-red-600'>{cancelLabel(shopOrder.cancelledBy)}</p>
+            )}
           </div>
         ))}
       </div>
+
+      {refund > 0 && (
+        <p className='mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900'>
+          Refund pending: ₹{refund}
+        </p>
+      )}
 
       {/* Bottom Row */}
       <div className='flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pt-6'>

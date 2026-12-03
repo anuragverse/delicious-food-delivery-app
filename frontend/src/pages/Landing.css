@@ -1,0 +1,203 @@
+@font-face {
+  font-family: "Baloo 2";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/baloo-2-latin-700-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Baloo 2";
+  font-weight: 800;
+  font-display: swap;
+  src: url("../assets/fonts/baloo-2-latin-800-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Mukta";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/mukta-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2000-206F;
+}
+
+@font-face {
+  font-family: "Mukta";
+  font-weight: 400;
+  font-display: swap;
+  src: url("../assets/fonts/mukta-latin-ext-400-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+20A0-20C0;
+}
+
+@font-face {
+  font-family: "Mukta";
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/mukta-latin-600-normal.woff2") format("woff2");
+}
+
+.landing {
+  --brick: #5e241b;
+  --maroon: #2f100a;
+  --turmeric: #e8b55a;
+  --leaf: #24432f;
+  --rice: #fff9f6;
+  font-family: "Mukta", system-ui, sans-serif;
+  color: var(--maroon);
+  background: var(--rice);
+  overflow-x: hidden;
+}
+
+.landing h1,
+.landing h2,
+.landing h3,
+.landing .display {
+  font-family: "Baloo 2", system-ui, sans-serif;
+}
+
+.landing a:focus-visible,
+.landing button:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+
+.thali {
+  position: relative;
+  width: min(100%, 520px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, #f4f1ef, #bdb6b1, #fbfaf9, #c9c3be, #f7f5f4, #b7b0ab, #f4f1ef);
+  box-shadow: 0 30px 60px -20px rgba(51, 10, 4, 0.55);
+}
+
+.thali::before {
+  content: "";
+  position: absolute;
+  inset: 2.5%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f8f6f5, #d6d0cc 75%);
+  box-shadow: inset 0 4px 14px rgba(51, 10, 4, 0.25);
+}
+
+.thali-center {
+  position: absolute;
+  inset: 27%;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 6px solid #fbfaf9;
+  box-shadow: 0 10px 24px -8px rgba(51, 10, 4, 0.5);
+}
+
+.thali-center img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: serve 0.45s ease-out;
+}
+
+.katori {
+  position: absolute;
+  width: 21%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  padding: 4px;
+  cursor: pointer;
+  background: linear-gradient(145deg, #ffffff, #aaa29d);
+  box-shadow: 0 8px 16px -6px rgba(51, 10, 4, 0.55);
+  transition: scale 0.2s ease, background 0.2s ease;
+  animation: set-down 0.5s cubic-bezier(0.2, 1.4, 0.5, 1) backwards;
+}
+
+.katori:hover {
+  scale: 1.08;
+}
+
+.katori[aria-pressed="true"] {
+  scale: 1.14;
+  background: var(--turmeric);
+}
+
+.katori img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.route {
+  counter-reset: stop;
+}
+
+.route li {
+  position: relative;
+  counter-increment: stop;
+  padding: 0 0 2.5rem 4.5rem;
+}
+
+.route li::before {
+  content: counter(stop);
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background: var(--turmeric);
+  color: var(--maroon);
+  font: 800 1.35rem "Baloo 2", system-ui, sans-serif;
+}
+
+.route li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(1.5rem - 2px);
+  top: 3rem;
+  bottom: 0;
+  border-left: 4px dashed rgba(255, 249, 246, 0.4);
+}
+
+@media (min-width: 900px) {
+  .route {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .route li {
+    padding: 4.5rem 2rem 0 0;
+  }
+
+  .route li:not(:last-child)::after {
+    left: 3rem;
+    right: 0;
+    top: calc(1.5rem - 2px);
+    bottom: auto;
+    border-left: 0;
+    border-top: 4px dashed rgba(255, 249, 246, 0.4);
+  }
+}
+
+@keyframes serve {
+  from {
+    opacity: 0;
+    scale: 0.8;
+    rotate: -25deg;
+  }
+}
+
+@keyframes set-down {
+  from {
+    opacity: 0;
+    scale: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thali-center img,
+  .katori {
+    animation: none;
+    transition: none;
+  }
+}

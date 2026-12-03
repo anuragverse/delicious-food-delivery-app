@@ -1,11 +1,12 @@
 import axios from 'axios'
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { apiBase as serverUrl } from '../api';
 import { IoIosArrowRoundBack } from "react-icons/io"
 import DeliveryBoyTracking from '../components/DeliveryBoyTracking'
 import { useSelector } from 'react-redux'
 import { notify, errMsg } from '../toast'
+import { cancelLabel, refundDue } from '../orderCancel'
 
 function TrackOrderPage() {
   const { orderId } = useParams()
@@ -14,7 +15,7 @@ function TrackOrderPage() {
   const navigate = useNavigate()
   const { socket } = useSelector(state => state.user)
 
-  const handleGetOrder = async () => {
+  const handleGetOrder = useCallback(async () => {
     try {
       const result = await axios.get(
         `${serverUrl}/api/order/get-order-by-id/${orderId}`,
@@ -24,12 +25,29 @@ function TrackOrderPage() {
     } catch (error) {
       notify.error(errMsg(error, "Could not load this order"))
     }
-  }
+  }, [orderId])
 
   useEffect(() => {
     handleGetOrder()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderId])
+  }, [handleGetOrder])
+
+  useEffect(() => {
+    if (!socket) return
+
+    const handleOrderChange = (event) => {
+      if (String(event.orderId) === orderId) handleGetOrder()
+    }
+
+    socket.on("update-status", handleOrderChange)
+    socket.on("delivery-boy-assigned", handleOrderChange)
+    socket.on("connect", handleGetOrder)
+
+    return () => {
+      socket.off("update-status", handleOrderChange)
+      socket.off("delivery-boy-assigned", handleOrderChange)
+      socket.off("connect", handleGetOrder)
+    }
+  }, [socket, orderId, handleGetOrder])
 
   useEffect(() => {
     if (!socket) return
@@ -69,8 +87,13 @@ function TrackOrderPage() {
         <h1 className='text-2xl font-bold md:text-center'>Track Order</h1>
       </div>
 
+      {refundDue(currentOrder) > 0 && (
+        <p className='rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900'>
+          Refund pending: ₹{refundDue(currentOrder)}
+        </p>
+      )}
+
       {currentOrder?.shopOrders
-        ?.filter(shopOrder => shopOrder.status !== "pending")
         ?.map((shopOrder, index) => (
           <div
             className='bg-white p-4 rounded-2xl shadow-md border border-orange-100 space-y-4'
@@ -101,7 +124,9 @@ function TrackOrderPage() {
               </p>
             </div>
 
-            {shopOrder.status !== "delivered" ? (
+            {shopOrder.status === "cancelled" ? (
+              <p className='text-red-600 font-semibold text-lg'>{cancelLabel(shopOrder.cancelledBy)}</p>
+            ) : shopOrder.status !== "delivered" ? (
               <>
                 {shopOrder.assignedDeliveryBoy ? (
                   <div className='text-sm text-gray-700'>
@@ -125,7 +150,7 @@ function TrackOrderPage() {
               <p className='text-green-600 font-semibold text-lg'>Delivered</p>
             )}
 
-            {(shopOrder.assignedDeliveryBoy && shopOrder.status !== "delivered") && (
+            {(shopOrder.assignedDeliveryBoy && !["delivered", "cancelled"].includes(shopOrder.status)) && (
               <div className="h-[400px] w-full rounded-2xl overflow-hidden shadow-md">
                 <DeliveryBoyTracking
                   data={{

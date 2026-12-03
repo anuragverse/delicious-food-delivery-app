@@ -49,7 +49,7 @@ const shopOrderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ["pending", "preparing", "out of delivery", "delivered"],
+    enum: ["pending", "preparing", "out of delivery", "delivered", "cancelled"],
     default: "pending"
   },
   assignedDeliveryBoy: {
@@ -87,6 +87,15 @@ otpAttempts: {
   default: 0
 },
 deliveredAt: {
+  type: Date,
+  default: null
+},
+cancelledBy: {
+  type: String,
+  enum: ["", "customer", "owner", "deliveryBoy"],
+  default: ""
+},
+cancelledAt: {
   type: Date,
   default: null
 }
@@ -138,4 +147,4 @@ const orderSchema = new mongoose.Schema({
 
 const Order = mongoose.model("Order", orderSchema)
 
-export default Order
+export default Order

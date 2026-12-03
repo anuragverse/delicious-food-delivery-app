@@ -1,8 +1,12 @@
 import User from "./models/user.model.js"
 import Order from "./models/order.model.js"
 import { verifyToken } from "./utils/token.js"
+import { idOf } from "./utils/helpers.js"
 
 let ioInstance = null
+
+export const DELIVERY_ROOM = "delivery-partners"
+export const userRoom = (user) => `user:${idOf(user)}`
 
 export const setIO = (io) => {
   ioInstance = io
@@ -70,7 +74,11 @@ export const socketHandler = (io) => {
   io.on("connection", async (socket) => {
     const userId = socket.data.userId
 
-    socket.join(`user:${userId}`)
+    socket.join(userRoom(userId))
+
+    if (socket.data.role === "deliveryBoy") {
+      socket.join(DELIVERY_ROOM)
+    }
 
     try {
       await User.findByIdAndUpdate(userId, {
@@ -106,7 +114,7 @@ export const socketHandler = (io) => {
         const customerIds = await getWaitingCustomerIds(userId)
 
         for (const customerId of customerIds) {
-          io.to(`user:${customerId}`).emit("updateDeliveryLocation", {
+          io.to(userRoom(customerId)).emit("updateDeliveryLocation", {
             deliveryBoyId: userId,
             latitude: lat,
             longitude: lon

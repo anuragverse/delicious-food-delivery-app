@@ -4,7 +4,7 @@ import Order from "../models/order.model.js"
 import Shop from "../models/shop.model.js"
 import Item from "../models/item.model.js"
 import User from "../models/user.model.js"
-import { getIO } from "../socket.js"
+import { DELIVERY_ROOM, getIO, userRoom } from "../socket.js"
 import { sendDeliveryOtpMail } from "../utils/mail.js"
 import { generateOtp, idOf, isObjectId } from "../utils/helpers.js"
 
@@ -45,6 +45,8 @@ const notifyOwnersOfNewOrder = (order) => {
   const io = getIO()
 
   for (const shopOrder of order.shopOrders) {
+    if (shopOrder.status === "cancelled") continue
+
     const ownerSocketId = shopOrder?.owner?.socketId
 
     if (ownerSocketId) {
@@ -342,7 +344,6 @@ export const updateOrderStatus = async (req, res) => {
       .populate("customer", "fullName email mobile socketId")
       .populate("shopOrders.shop", "name image")
       .populate("shopOrders.owner", "fullName email mobile socketId")
-      .populate("shopOrders.assignment.availableDeliveryBoys", "fullName email mobile socketId")
 
     if (!order) {
       return res.status(404).json({ message: "Order not found" })
@@ -363,11 +364,13 @@ export const updateOrderStatus = async (req, res) => {
       return res.status(400).json({ message: "This order has already been delivered" })
     }
 
-    if (shopOrder.status === "out of delivery" && status !== "out of delivery") {
-      return res.status(400).json({ message: "This order is already out for delivery" })
+    if (shopOrder.status === "cancelled") {
+      return res.status(400).json({ message: "This order has been cancelled" })
     }
 
-    if (shopOrder.status === "out of delivery" && status === "out of delivery") {
+    const previousStatus = shopOrder.status
+
+    if (previousStatus === status) {
       return res.status(200).json({
         message: "Order status updated successfully",
         status,
@@ -376,44 +379,49 @@ export const updateOrderStatus = async (req, res) => {
       })
     }
 
-    shopOrder.status = status
-    let assignmentPayload = null
-
-    if (status === "out of delivery") {
-      const deliveryBoys = await User.find({
-        role: "deliveryBoy",
-        isOnline: true
-      }).select("_id fullName email mobile socketId location")
-
-      shopOrder.assignment = {
-        availableDeliveryBoys: deliveryBoys.map((boy) => boy._id),
-        acceptedBy: null,
-        acceptedAt: null
-      }
-
-      assignmentPayload = {
-        assignmentId: `${order._id}_${idOf(shopOrder.shop)}`,
-        orderId: order._id,
-        shopId: idOf(shopOrder.shop),
-        shopName: shopOrder.shop?.name || "Shop",
-        deliveryAddress: order.deliveryAddress,
-        items: shopOrder.items,
-        subtotal: shopOrder.totalAmount
-      }
+    if (previousStatus === "out of delivery" && shopOrder.assignedDeliveryBoy) {
+      return res.status(400).json({ message: "A delivery partner has already accepted this order" })
     }
 
-    order.markModified("shopOrders")
-    await order.save()
+    const onlineBoys =
+      status === "out of delivery"
+        ? await User.find({ role: "deliveryBoy", isOnline: true }).select("_id fullName mobile")
+        : []
 
-    await order.populate({
-      path: "shopOrders.assignment.availableDeliveryBoys",
-      select: "fullName mobile socketId"
-    })
+    const assignment = {
+      availableDeliveryBoys: onlineBoys.map((boy) => boy._id),
+      acceptedBy: null,
+      acceptedAt: null
+    }
+
+    const result = await Order.updateOne(
+      {
+        _id: orderId,
+        shopOrders: {
+          $elemMatch: {
+            shop: shopId,
+            owner: req.userId,
+            status: previousStatus,
+            assignedDeliveryBoy: null
+          }
+        }
+      },
+      {
+        $set: {
+          "shopOrders.$.status": status,
+          "shopOrders.$.assignment": assignment
+        }
+      }
+    )
+
+    if (result.modifiedCount === 0) {
+      return res.status(409).json({ message: "This order just changed. Refresh and try again." })
+    }
 
     const io = getIO()
 
-    if (order.customer?.socketId) {
-      io.to(order.customer.socketId).emit("update-status", {
+    if (order.customer) {
+      io.to(userRoom(order.customer)).emit("update-status", {
         orderId,
         shopId,
         status,
@@ -421,27 +429,131 @@ export const updateOrderStatus = async (req, res) => {
       })
     }
 
-    if (status === "out of delivery" && assignmentPayload) {
-      const availableBoys = await User.find({
-        _id: { $in: shopOrder.assignment.availableDeliveryBoys.map(idOf) }
-      }).select("_id fullName socketId")
+    const assignmentId = `${orderId}_${shopId}`
 
-      for (const boy of availableBoys) {
-        if (boy.socketId) {
-          io.to(boy.socketId).emit("new-delivery-assignment", assignmentPayload)
-        }
-      }
+    if (status === "out of delivery") {
+      io.to(DELIVERY_ROOM).emit("new-delivery-assignment", {
+        assignmentId,
+        orderId,
+        shopId,
+        shopName: shopOrder.shop?.name || "Shop",
+        deliveryAddress: order.deliveryAddress,
+        items: shopOrder.items,
+        subtotal: shopOrder.totalAmount
+      })
+    } else if (previousStatus === "out of delivery") {
+      io.to(DELIVERY_ROOM).emit("assignment-removed", { assignmentId })
     }
 
     return res.status(200).json({
       message: "Order status updated successfully",
       status,
-      assignedDeliveryBoy: shopOrder.assignedDeliveryBoy || null,
-      assignment: shopOrder.assignment || null
+      assignedDeliveryBoy: null,
+      assignment: { ...assignment, availableDeliveryBoys: onlineBoys }
     })
   } catch (error) {
     console.error("updateOrderStatus error:", error)
     return res.status(500).json({ message: "Could not update the order" })
+  }
+}
+
+const closeShopOrder = async (order, shopOrder, condition, cancelledBy) => {
+  const orderId = String(order._id)
+  const shopId = idOf(shopOrder.shop)
+  const cancelledAt = new Date()
+
+  const result = await Order.updateOne(
+    { _id: orderId, shopOrders: { $elemMatch: { shop: shopId, ...condition } } },
+    {
+      $set: {
+        "shopOrders.$.status": "cancelled",
+        "shopOrders.$.cancelledBy": cancelledBy,
+        "shopOrders.$.cancelledAt": cancelledAt,
+        "shopOrders.$.otp": null,
+        "shopOrders.$.otpExpiresAt": null
+      }
+    }
+  )
+
+  if (result.modifiedCount === 0) return false
+
+  const payload = {
+    orderId,
+    shopId,
+    status: "cancelled",
+    cancelledBy,
+    cancelledAt,
+    shopName: shopOrder.shop?.name || "Shop",
+    userId: idOf(order.customer)
+  }
+
+  for (const recipient of [order.customer, shopOrder.owner]) {
+    if (recipient) {
+      getIO().to(userRoom(recipient)).emit("update-status", payload)
+    }
+  }
+
+  return { status: "cancelled", cancelledBy, cancelledAt }
+}
+
+export const cancelOrder = async (req, res) => {
+  try {
+    const { orderId, shopId } = req.params
+    const isOwner = req.userRole === "owner"
+
+    if (!isObjectId(orderId) || !isObjectId(shopId)) {
+      return res.status(400).json({ message: "Invalid order or shop" })
+    }
+
+    const order = await Order.findById(orderId).populate("shopOrders.shop", "name image")
+
+    if (!order) {
+      return res.status(404).json({ message: "Order not found" })
+    }
+
+    const shopOrder = order.shopOrders.find((so) => idOf(so.shop) === shopId)
+    const mine = shopOrder && idOf(isOwner ? shopOrder.owner : order.customer) === String(req.userId)
+
+    if (!mine) {
+      return res.status(403).json({ message: "You cannot cancel this order" })
+    }
+
+    if (shopOrder.status === "cancelled") {
+      return res.status(400).json({ message: "This order is already cancelled" })
+    }
+
+    if (shopOrder.status === "delivered") {
+      return res.status(400).json({ message: "This order has already been delivered" })
+    }
+
+    if (!isOwner && shopOrder.status !== "pending") {
+      return res.status(400).json({ message: "The restaurant has started on this order, so it can no longer be cancelled" })
+    }
+
+    if (isOwner && shopOrder.assignedDeliveryBoy) {
+      return res.status(400).json({ message: "A delivery partner has already accepted this order" })
+    }
+
+    const previousStatus = shopOrder.status
+    const cancelled = await closeShopOrder(
+      order,
+      shopOrder,
+      { status: previousStatus, assignedDeliveryBoy: null },
+      isOwner ? "owner" : "customer"
+    )
+
+    if (!cancelled) {
+      return res.status(409).json({ message: "This order just changed. Refresh and try again." })
+    }
+
+    if (previousStatus === "out of delivery") {
+      getIO().to(DELIVERY_ROOM).emit("assignment-removed", { assignmentId: `${orderId}_${shopId}` })
+    }
+
+    return res.status(200).json({ message: "Order cancelled", ...cancelled })
+  } catch (error) {
+    console.error("cancelOrder error:", error)
+    return res.status(500).json({ message: "Could not cancel the order" })
   }
 }
 
@@ -450,11 +562,8 @@ export const updateOrderStatus = async (req, res) => {
 // ---------------------------------------------------------------------------
 export const getDeliveryBoyAssignment = async (req, res) => {
   try {
-    const deliveryBoyId = String(req.userId)
-
     const orders = await Order.find({
-      "shopOrders.status": "out of delivery",
-      "shopOrders.assignment.availableDeliveryBoys": deliveryBoyId
+      shopOrders: { $elemMatch: { status: "out of delivery", assignedDeliveryBoy: null } }
     })
       .sort({ createdAt: -1 })
       .populate("shopOrders.shop", "name image")
@@ -463,14 +572,7 @@ export const getDeliveryBoyAssignment = async (req, res) => {
 
     for (const order of orders) {
       for (const shopOrder of order.shopOrders) {
-        const isAvailableToThisBoy =
-          shopOrder.status === "out of delivery" &&
-          Array.isArray(shopOrder.assignment?.availableDeliveryBoys) &&
-          shopOrder.assignment.availableDeliveryBoys.some((boy) => idOf(boy) === deliveryBoyId)
-
-        const alreadyAccepted = shopOrder.assignment?.acceptedBy || shopOrder.assignedDeliveryBoy
-
-        if (isAvailableToThisBoy && !alreadyAccepted) {
+        if (shopOrder.status === "out of delivery" && !shopOrder.assignedDeliveryBoy) {
           assignments.push({
             assignmentId: `${order._id}_${idOf(shopOrder.shop)}`,
             orderId: order._id,
@@ -502,7 +604,6 @@ export const acceptOrder = async (req, res) => {
       return res.status(400).json({ message: "Invalid assignmentId format" })
     }
 
-    // One atomic update: succeeds only if this partner was offered the order and
     // nobody else has taken it. Prevents two partners accepting at the same time.
     const result = await Order.updateOne(
       {
@@ -511,8 +612,7 @@ export const acceptOrder = async (req, res) => {
           $elemMatch: {
             shop: shopId,
             status: "out of delivery",
-            assignedDeliveryBoy: null,
-            "assignment.availableDeliveryBoys": deliveryBoyId
+            assignedDeliveryBoy: null
           }
         }
       },
@@ -544,13 +644,13 @@ export const acceptOrder = async (req, res) => {
       assignedDeliveryBoy: updatedShopOrder.assignedDeliveryBoy
     }
 
-    if (updatedShopOrder?.owner?.socketId) {
-      io.to(updatedShopOrder.owner.socketId).emit("delivery-boy-assigned", payload)
+    for (const recipient of [updatedShopOrder.owner, updatedOrder.customer]) {
+      if (recipient) {
+        io.to(userRoom(recipient)).emit("delivery-boy-assigned", payload)
+      }
     }
 
-    if (updatedOrder.customer?.socketId) {
-      io.to(updatedOrder.customer.socketId).emit("delivery-boy-assigned", payload)
-    }
+    io.to(DELIVERY_ROOM).emit("assignment-removed", { assignmentId })
 
     return res.status(200).json({
       message: "Order accepted successfully",
@@ -664,7 +764,9 @@ const findAssignedShopOrder = async (orderId, shopId, deliveryBoyId) => {
     return { error: { status: 400, message: "Invalid order or shop" } }
   }
 
-  const order = await Order.findById(orderId).populate("customer", "fullName email mobile socketId")
+  const order = await Order.findById(orderId)
+    .populate("customer", "fullName email mobile socketId")
+    .populate("shopOrders.shop", "name image")
 
   if (!order) {
     return { error: { status: 404, message: "Order not found" } }
@@ -687,10 +789,31 @@ const findAssignedShopOrder = async (orderId, shopId, deliveryBoyId) => {
   return { order, shopOrder }
 }
 
+const updateAssignedShopOrder = async (orderId, shopId, deliveryBoyId, update, condition = {}) => {
+  const result = await Order.updateOne(
+    {
+      _id: orderId,
+      shopOrders: {
+        $elemMatch: {
+          shop: shopId,
+          status: "out of delivery",
+          assignedDeliveryBoy: String(deliveryBoyId),
+          ...condition
+        }
+      }
+    },
+    update
+  )
+
+  return result.modifiedCount > 0
+}
+
+const CHANGED_MESSAGE = "This order just changed. Refresh and try again."
+
 export const sendDeliveryOtp = async (req, res) => {
   try {
     const { orderId, shopId } = req.body || {}
-    const { order, shopOrder, error } = await findAssignedShopOrder(orderId, shopId, req.userId)
+    const { order, error } = await findAssignedShopOrder(orderId, shopId, req.userId)
 
     if (error) {
       return res.status(error.status).json({ message: error.message })
@@ -705,11 +828,17 @@ export const sendDeliveryOtp = async (req, res) => {
       return res.status(502).json({ message: "Could not send the OTP to the customer. Please try again." })
     }
 
-    shopOrder.otp = Number(otp)
-    shopOrder.otpExpiresAt = new Date(Date.now() + OTP_TTL_MS)
-    shopOrder.otpAttempts = 0
-    order.markModified("shopOrders")
-    await order.save()
+    const saved = await updateAssignedShopOrder(orderId, shopId, req.userId, {
+      $set: {
+        "shopOrders.$.otp": Number(otp),
+        "shopOrders.$.otpExpiresAt": new Date(Date.now() + OTP_TTL_MS),
+        "shopOrders.$.otpAttempts": 0
+      }
+    })
+
+    if (!saved) {
+      return res.status(409).json({ message: CHANGED_MESSAGE })
+    }
 
     return res.status(200).json({ message: "OTP sent to the customer's email" })
   } catch (error) {
@@ -732,41 +861,81 @@ export const verifyDeliveryOtp = async (req, res) => {
     }
 
     if ((shopOrder.otpAttempts || 0) >= MAX_OTP_ATTEMPTS) {
-      shopOrder.otp = null
-      shopOrder.otpExpiresAt = null
-      order.markModified("shopOrders")
-      await order.save()
+      await updateAssignedShopOrder(orderId, shopId, req.userId, {
+        $set: { "shopOrders.$.otp": null, "shopOrders.$.otpExpiresAt": null }
+      })
       return res.status(429).json({ message: "Too many wrong attempts. Send a new OTP." })
     }
 
     if (String(shopOrder.otp) !== String(otp ?? "").trim()) {
-      shopOrder.otpAttempts = (shopOrder.otpAttempts || 0) + 1
-      order.markModified("shopOrders")
-      await order.save()
+      await updateAssignedShopOrder(orderId, shopId, req.userId, {
+        $inc: { "shopOrders.$.otpAttempts": 1 }
+      })
       return res.status(400).json({ message: "Invalid OTP" })
     }
 
-    shopOrder.status = "delivered"
-    shopOrder.otp = null
-    shopOrder.otpExpiresAt = null
-    shopOrder.otpAttempts = 0
-    shopOrder.deliveredAt = new Date()
-    order.markModified("shopOrders")
-    await order.save()
+    const delivered = await updateAssignedShopOrder(
+      orderId,
+      shopId,
+      req.userId,
+      {
+        $set: {
+          "shopOrders.$.status": "delivered",
+          "shopOrders.$.otp": null,
+          "shopOrders.$.otpExpiresAt": null,
+          "shopOrders.$.otpAttempts": 0,
+          "shopOrders.$.deliveredAt": new Date()
+        }
+      },
+      { otp: shopOrder.otp }
+    )
 
-    if (order.customer?.socketId) {
-      getIO().to(order.customer.socketId).emit("update-status", {
-        orderId: order._id,
-        shopId,
-        status: "delivered",
-        userId: order.customer._id
-      })
+    if (!delivered) {
+      return res.status(409).json({ message: CHANGED_MESSAGE })
+    }
+
+    for (const recipient of [order.customer, shopOrder.owner]) {
+      if (recipient) {
+        getIO().to(userRoom(recipient)).emit("update-status", {
+          orderId: order._id,
+          shopId,
+          status: "delivered",
+          userId: order.customer?._id
+        })
+      }
     }
 
     return res.status(200).json({ message: "Order delivered successfully" })
   } catch (error) {
     console.error("verifyDeliveryOtp error:", error)
     return res.status(500).json({ message: "Could not verify the OTP" })
+  }
+}
+
+export const reportCustomerNotResponding = async (req, res) => {
+  try {
+    const { orderId, shopId } = req.body || {}
+    const { order, shopOrder, error } = await findAssignedShopOrder(orderId, shopId, req.userId)
+
+    if (error) {
+      return res.status(error.status).json({ message: error.message })
+    }
+
+    const cancelled = await closeShopOrder(
+      order,
+      shopOrder,
+      { status: "out of delivery", assignedDeliveryBoy: String(req.userId) },
+      "deliveryBoy"
+    )
+
+    if (!cancelled) {
+      return res.status(409).json({ message: CHANGED_MESSAGE })
+    }
+
+    return res.status(200).json({ message: "Order closed as undelivered", ...cancelled })
+  } catch (error) {
+    console.error("reportCustomerNotResponding error:", error)
+    return res.status(500).json({ message: "Could not close the order" })
   }
 }
 

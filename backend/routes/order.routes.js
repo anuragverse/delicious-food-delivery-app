@@ -3,12 +3,14 @@ import rateLimit from "express-rate-limit"
 import isAuth, { requireRole } from "../middlewares/isAuth.js"
 import {
   acceptOrder,
+  cancelOrder,
   getCurrentOrder,
   getDeliveryBoyAssignment,
   getMyOrders,
   getOrderById,
   getTodayDeliveries,
   placeOrder,
+  reportCustomerNotResponding,
   sendDeliveryOtp,
   updateOrderStatus,
   verifyDeliveryOtp,
@@ -33,6 +35,8 @@ orderRouter.get("/get-current-order", isAuth, requireRole("deliveryBoy"), getCur
 orderRouter.post("/send-delivery-otp", isAuth, requireRole("deliveryBoy"), otpLimiter, sendDeliveryOtp)
 orderRouter.post("/verify-delivery-otp", isAuth, requireRole("deliveryBoy"), otpLimiter, verifyDeliveryOtp)
 orderRouter.post("/update-status/:orderId/:shopId", isAuth, requireRole("owner"), updateOrderStatus)
+orderRouter.post("/cancel/:orderId/:shopId", isAuth, requireRole("user", "owner"), cancelOrder)
+orderRouter.post("/customer-not-responding", isAuth, requireRole("deliveryBoy"), reportCustomerNotResponding)
 orderRouter.get("/accept-order/:assignmentId", isAuth, requireRole("deliveryBoy"), acceptOrder)
 orderRouter.get("/get-order-by-id/:orderId", isAuth, getOrderById)
 orderRouter.get("/get-today-deliveries", isAuth, requireRole("deliveryBoy"), getTodayDeliveries)
